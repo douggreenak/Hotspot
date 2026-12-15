@@ -3,6 +3,14 @@
 A small Android app with a simple on/off switch that starts a Wi-Fi hotspot with a network
 name and password you choose.
 
+## Screenshots
+
+| Off | Validation | On |
+|---|---|---|
+| <img src="screenshots/off.png" width="240"> | <img src="screenshots/error.png" width="240"> | <img src="screenshots/on.png" width="240"> |
+
+Captured from the app running on an Android 16 emulator.
+
 ## How it works
 
 Android doesn't let regular apps set the name/password of the system tethering hotspot, and

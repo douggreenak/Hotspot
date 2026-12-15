@@ -98,8 +98,11 @@ public class MainActivity extends Activity {
         labels.addView(subTv);
         hero.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         toggle = new Switch(this);
-        toggle.setScaleX(1.5f);
-        toggle.setScaleY(1.5f);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        toggle.setThumbTintList(new android.content.res.ColorStateList(states,
+                new int[] {Color.WHITE, Color.rgb(0xE8, 0xEA, 0xED)}));
+        toggle.setTrackTintList(new android.content.res.ColorStateList(states,
+                new int[] {Color.argb(150, 255, 255, 255), Color.argb(70, 255, 255, 255)}));
         toggle.setOnCheckedChangeListener((v, on) -> {
             if (suppress) return;
             if (on) start(); else stop();
