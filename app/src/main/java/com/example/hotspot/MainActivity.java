@@ -17,6 +17,9 @@ import android.net.wifi.p2p.WifiP2pGroup;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -30,6 +33,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Simple on/off hotspot with a user-chosen network name and password.
@@ -37,7 +42,11 @@ import java.security.SecureRandom;
  * Android gives ordinary apps no way to choose the SSID/password of the system tethering
  * hotspot, and a LocalOnlyHotspot gets random credentials. A Wi-Fi Direct group owner does accept
  * both, so that is what the switch controls. Android requires its name to begin "DIRECT-xx-".
- * Neither option routes the phone's mobile data; that needs the system hotspot screen.
+ *
+ * A Wi-Fi Direct group does not route internet traffic by itself, and apps can't enable real
+ * tethering. So once the group is up we start {@link ProxyService}, an HTTP/HTTPS proxy on the
+ * group's address that sends other devices' traffic out over the phone's own connection. Those
+ * devices just need the proxy host and port set in their Wi-Fi settings.
  */
 public class MainActivity extends Activity {
     private static final int REQ_PERM = 1;
@@ -52,12 +61,23 @@ public class MainActivity extends Activity {
     private boolean running;
     private boolean busy;
     private boolean suppress;
+    private boolean proxyRequested;
+    private long startedAt;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private LinearLayout hero;
-    private TextView statusTv, subTv, errorTv;
+    private LinearLayout hero, shareCard;
+    private TextView statusTv, subTv, errorTv, shareTv;
     private Switch toggle;
     private EditText nameEt, passEt;
     private CheckBox showPass;
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            refresh();
+            ui.postDelayed(this, 2000);
+        }
+    };
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { refresh(); }
@@ -110,6 +130,18 @@ public class MainActivity extends Activity {
         hero.addView(toggle);
         col.addView(hero, matchWrap(0, 0, 0, dp(16)));
 
+        // How-to card, only shown while the hotspot is on
+        shareCard = new LinearLayout(this);
+        shareCard.setOrientation(LinearLayout.VERTICAL);
+        shareCard.setPadding(dp(20), dp(20), dp(20), dp(20));
+        shareCard.setBackground(rounded(Color.WHITE, 20));
+        shareCard.addView(text("GET INTERNET ON THE OTHER DEVICE", 12, GREY, true));
+        shareTv = text("", 15, Color.rgb(0x20, 0x21, 0x24), false);
+        shareTv.setTextIsSelectable(true);
+        shareTv.setPadding(0, dp(8), 0, 0);
+        shareCard.addView(shareTv);
+        col.addView(shareCard, matchWrap(0, 0, 0, dp(16)));
+
         // Settings card
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -145,9 +177,10 @@ public class MainActivity extends Activity {
         link.setOnClickListener(v -> openSystemHotspotSettings());
         col.addView(link);
 
-        TextView note = text("This hotspot is a private Wi-Fi network with your own name and "
-                + "password. Android doesn't let apps route the phone's mobile data through it; "
-                + "the system hotspot does that.", 12, GREY, false);
+        TextView note = text("Android doesn't let apps switch on real tethering, so internet is "
+                + "shared through a proxy. Browsers and most apps honour the proxy setting; a few "
+                + "ignore it. The system hotspot shares everything but can't use a custom name.",
+                12, GREY, false);
         note.setGravity(Gravity.CENTER);
         col.addView(note);
 
@@ -172,6 +205,8 @@ public class MainActivity extends Activity {
         statusTv.setText(busy ? (running ? "Stopping…" : "Starting…")
                 : running ? "Hotspot on" : "Hotspot off");
         if (!running) subTv.setText(busy ? "One moment" : "Flip the switch to start");
+        shareCard.setVisibility(running ? View.VISIBLE : View.GONE);
+        if (running && shareTv.length() == 0) shareTv.setText("Starting internet sharing…");
         nameEt.setEnabled(!running && !busy);
         passEt.setEnabled(!running && !busy);
     }
@@ -192,8 +227,17 @@ public class MainActivity extends Activity {
         }
         String perm = Build.VERSION.SDK_INT >= 33
                 ? Manifest.permission.NEARBY_WIFI_DEVICES : Manifest.permission.ACCESS_FINE_LOCATION;
-        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {perm}, REQ_PERM);
+        List<String> need = new ArrayList<>();
+        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) need.add(perm);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED
+                && !prefs.getBoolean("askedNotifications", false)) {
+            need.add(Manifest.permission.POST_NOTIFICATIONS); // for the "sharing" notification
+            prefs.edit().putBoolean("askedNotifications", true).apply();
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), REQ_PERM);
             fail("");
             return;
         }
@@ -217,7 +261,14 @@ public class MainActivity extends Activity {
         render();
         // Clear any stale group first, then create ours.
         WifiP2pManager.ActionListener create = new WifiP2pManager.ActionListener() {
-            @Override public void onSuccess() { busy = false; running = true; refresh(); }
+            @Override public void onSuccess() {
+                busy = false;
+                running = true;
+                startedAt = SystemClock.elapsedRealtime();
+                render();
+                ui.removeCallbacks(tick);
+                ui.post(tick);
+            }
             @Override public void onFailure(int reason) { fail("Couldn't start: " + reasonText(reason)); }
         };
         try {
@@ -232,6 +283,7 @@ public class MainActivity extends Activity {
 
     private void stop() {
         if (channel == null) return;
+        stopSharing();
         busy = true;
         render();
         WifiP2pManager.ActionListener done = new WifiP2pManager.ActionListener() {
@@ -246,22 +298,65 @@ public class MainActivity extends Activity {
         if (channel == null || !running) return;
         try {
             p2p.requestGroupInfo(channel, (WifiP2pGroup g) -> {
+                if (!running) return;
                 if (g == null || !g.isGroupOwner()) {
-                    running = false;
-                    busy = false;
-                    render();
+                    // The group can take a moment to appear right after it is created.
+                    if (SystemClock.elapsedRealtime() - startedAt > 6000) {
+                        stopSharing();
+                        running = false;
+                        busy = false;
+                        render();
+                    }
                     return;
                 }
-                busy = false;
-                render();
                 int n = g.getClientList().size();
-                subTv.setText(g.getNetworkName() + "\n" + n + (n == 1 ? " device" : " devices")
-                        + " connected");
+                String sub = g.getNetworkName() + "\n" + n + (n == 1 ? " device" : " devices")
+                        + " connected";
+                p2p.requestConnectionInfo(channel, info -> {
+                    if (!running) return;
+                    String line;
+                    String err = ProxyService.lastError();
+                    ProxyServer ps = ProxyService.current();
+                    if (info != null && info.groupFormed && info.isGroupOwner
+                            && info.groupOwnerAddress != null) {
+                        String host = info.groupOwnerAddress.getHostAddress();
+                        if (!proxyRequested) {
+                            proxyRequested = true;
+                            ProxyService.start(this, info.groupOwnerAddress);
+                        }
+                        shareTv.setText("1. On the other device, join this network.\n"
+                                + "2. Open that network's settings and set Proxy to Manual.\n"
+                                + "3. Enter:\n      Host:  " + host + "\n      Port:  "
+                                + ProxyService.PORT);
+                    }
+                    if (err != null) line = "Internet sharing failed: " + err;
+                    else if (ps != null) line = "Internet: " + formatBytes(ps.bytesTransferred())
+                            + " shared";
+                    else line = "Starting internet sharing…";
+                    busy = false;
+                    render();
+                    subTv.setText(sub + "\n" + line);
+                });
             });
         } catch (SecurityException ignored) { }
     }
 
+    private void stopSharing() {
+        proxyRequested = false;
+        ui.removeCallbacks(tick);
+        ProxyService.stop(this);
+        shareTv.setText("");
+    }
+
+    private static String formatBytes(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024 * 1024) return String.format("%.1f KB", b / 1024.0);
+        if (b < 1024L * 1024 * 1024) return String.format("%.1f MB", b / 1048576.0);
+        return String.format("%.2f GB", b / 1073741824.0);
+    }
+
     private void fail(String msg) {
+        stopSharing();
         busy = false;
         running = false;
         errorTv.setText(msg);
@@ -279,8 +374,9 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        if (code == REQ_PERM && results.length > 0
-                && results[0] == PackageManager.PERMISSION_GRANTED) {
+        String main = Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.NEARBY_WIFI_DEVICES : Manifest.permission.ACCESS_FINE_LOCATION;
+        if (code == REQ_PERM && checkSelfPermission(main) == PackageManager.PERMISSION_GRANTED) {
             suppress = true; toggle.setChecked(true); suppress = false;
             start();
         } else {
@@ -293,7 +389,7 @@ public class MainActivity extends Activity {
         registerReceiver(receiver,
                 new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION),
                 Context.RECEIVER_NOT_EXPORTED);
-        refresh();
+        if (running) { ui.removeCallbacks(tick); ui.post(tick); }
     }
 
     @Override protected void onPause() {
@@ -303,7 +399,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
-        if (isFinishing() && running && channel != null) p2p.removeGroup(channel, null);
+        if (isFinishing() && running && channel != null) {
+            stopSharing();
+            p2p.removeGroup(channel, null);
+        }
     }
 
     // ---------- helpers ----------
