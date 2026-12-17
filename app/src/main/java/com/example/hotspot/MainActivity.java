@@ -21,6 +21,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.Html;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -177,12 +178,24 @@ public class MainActivity extends Activity {
         link.setOnClickListener(v -> openSystemHotspotSettings());
         col.addView(link);
 
-        TextView note = text("Android doesn't let apps switch on real tethering, so internet is "
-                + "shared through a proxy. Browsers and most apps honour the proxy setting; a few "
-                + "ignore it. The system hotspot shares everything but can't use a custom name.",
-                12, GREY, false);
-        note.setGravity(Gravity.CENTER);
-        col.addView(note);
+        // Help card (tap the heading to collapse)
+        LinearLayout help = new LinearLayout(this);
+        help.setOrientation(LinearLayout.VERTICAL);
+        help.setPadding(dp(20), dp(16), dp(20), dp(16));
+        help.setBackground(rounded(Color.WHITE, 20));
+        TextView helpHead = text("HOW IT WORKS  \u25BE", 12, GREY, true);
+        helpHead.setPadding(0, 0, 0, dp(4));
+        TextView helpBody = text("", 14, Color.rgb(0x20, 0x21, 0x24), false);
+        helpBody.setText(Html.fromHtml(HELP_HTML, Html.FROM_HTML_MODE_COMPACT));
+        helpBody.setPadding(0, dp(8), 0, 0);
+        helpHead.setOnClickListener(v -> {
+            boolean show = helpBody.getVisibility() != View.VISIBLE;
+            helpBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            helpHead.setText("HOW IT WORKS  " + (show ? "\u25BE" : "\u25B8"));
+        });
+        help.addView(helpHead);
+        help.addView(helpBody);
+        col.addView(help, matchWrap(0, 0, 0, dp(8)));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Color.rgb(0xF1, 0xF3, 0xF4));
@@ -324,10 +337,18 @@ public class MainActivity extends Activity {
                             proxyRequested = true;
                             ProxyService.start(this, info.groupOwnerAddress);
                         }
-                        shareTv.setText("1. On the other device, join this network.\n"
-                                + "2. Open that network's settings and set Proxy to Manual.\n"
-                                + "3. Enter:\n      Host:  " + host + "\n      Port:  "
-                                + ProxyService.PORT);
+                        shareTv.setText(Html.fromHtml(
+                                "<b>1. Join the network</b><br>On the other device, connect to <b>"
+                                + Html.escapeHtml(g.getNetworkName()) + "</b> with the password "
+                                + "above. If it warns \u201cno internet\u201d, that's normal; stay "
+                                + "connected.<br><br>"
+                                + "<b>2. Set the proxy</b><br>In that network's settings, set "
+                                + "<b>Proxy</b> to <b>Manual</b> and enter:<br>"
+                                + "&nbsp;&nbsp;Host: <b>" + host + "</b><br>"
+                                + "&nbsp;&nbsp;Port: <b>" + ProxyService.PORT + "</b><br><br>"
+                                + "<b>3. Browse</b><br>Open a web page. The data used shows in the "
+                                + "green card. Steps for each kind of device are in \u201cHow it "
+                                + "works\u201d below.", Html.FROM_HTML_MODE_COMPACT));
                     }
                     if (err != null) line = "Internet sharing failed: " + err;
                     else if (ps != null) line = "Internet: " + formatBytes(ps.bytesTransferred())
@@ -406,6 +427,42 @@ public class MainActivity extends Activity {
     }
 
     // ---------- helpers ----------
+
+    private static final String HELP_HTML =
+            "<b>What this does</b><br>"
+            + "It makes a Wi-Fi network with the name and password you choose. Android doesn't let "
+            + "apps turn on real tethering, so the internet is shared through a built-in proxy: "
+            + "other devices send their web traffic to this phone, and the phone forwards it over "
+            + "its own mobile data (or Wi-Fi).<br><br>"
+            + "<b>Before you start</b><br>"
+            + "\u2022 Keep Wi-Fi switched on; the hotspot uses it.<br>"
+            + "\u2022 The phone needs its own working internet (mobile data is fine).<br>"
+            + "\u2022 Choose a password of 8 or more characters.<br><br>"
+            + "<b>On the other device</b><br>"
+            + "Join the network, then set its proxy to Manual using the host and port shown in the "
+            + "green panel (normally 192.168.49.1 and port 8282).<br><br>"
+            + "<b>Android:</b> Settings \u203A Wi-Fi \u203A tap the network\u2019s gear \u203A "
+            + "Advanced \u203A Proxy \u203A Manual.<br>"
+            + "<b>iPhone / iPad:</b> Settings \u203A Wi-Fi \u203A tap (i) next to the network "
+            + "\u203A Configure Proxy \u203A Manual.<br>"
+            + "<b>Windows 11:</b> Settings \u203A Network &amp; internet \u203A Proxy \u203A Manual "
+            + "proxy setup \u203A Edit \u203A turn on, enter host and port.<br>"
+            + "<b>Mac:</b> System Settings \u203A Wi-Fi \u203A Details \u203A Proxies \u203A turn on "
+            + "both Web Proxy (HTTP) and Secure Web Proxy (HTTPS), enter host and port.<br><br>"
+            + "<b>What works</b><br>"
+            + "Web browsing and most apps that follow the system proxy. Some apps, games, VPNs and "
+            + "system services ignore proxies and won\u2019t get internet. Video calls and anything "
+            + "that needs UDP usually won\u2019t work.<br><br>"
+            + "<b>If it doesn\u2019t work</b><br>"
+            + "\u2022 Check the host and port are typed exactly as shown.<br>"
+            + "\u2022 Make sure the phone itself can load a web page.<br>"
+            + "\u2022 Switch the hotspot off and on again, then reconnect the other device.<br>"
+            + "\u2022 \u201CNo internet\u201D on the other device is normal; try a browser anyway.<br>"
+            + "\u2022 Remove the proxy setting when you leave the network, or that device will "
+            + "stop loading pages elsewhere.<br><br>"
+            + "<b>Need everything shared, not just proxy-aware apps?</b><br>"
+            + "Use the system hotspot via the link above. It shares all traffic but can\u2019t use "
+            + "a custom network name.";
 
     private static String reasonText(int r) {
         switch (r) {

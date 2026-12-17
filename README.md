@@ -25,6 +25,8 @@ switch on real tethering. So when the hotspot starts, the app also runs a small 
 on the hotspot's address (port 8282) as a foreground service. Traffic from connected devices goes
 out over the phone's own connection (mobile data or Wi-Fi).
 
+The app has a "How it works" guide with per-device steps (Android, iPhone, Windows, Mac) and troubleshooting.
+
 On the other device: join the network, open that network's Wi-Fi settings, set **Proxy → Manual**,
 and enter the host and port shown in the app (normally `192.168.49.1` and `8282`).
 
